@@ -19,7 +19,7 @@ fi
 nvm install "${NODE_VERSION}"
 nvm alias default "${NODE_VERSION}"
 
-NODE_BIN_DIR="${NVM_DIR}/versions/node/${NODE_VERSION}/bin"
+NODE_BIN_DIR="${NVM_DIR}/versions/node/v${NODE_VERSION#v}/bin"
 if [ ! -x "${NODE_BIN_DIR}/npm" ]; then
   echo "npm not found in ${NODE_BIN_DIR}" >&2
   exit 1

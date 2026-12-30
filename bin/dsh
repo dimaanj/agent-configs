@@ -1,5 +1,6 @@
 #!/bin/sh
 # DSH wrapper: use Node 24.22.3 installed through nvm.
 NODE_VERSION="${DSH_NODE_VERSION:-24.22.3}"
-exec "$HOME/.nvm/versions/node/$NODE_VERSION/bin/node" \
-  "$HOME/.nvm/versions/node/$NODE_VERSION/lib/node_modules/@deepseek-ai/dsh/lib/bin.js" "$@"
+NODE_VERSION="${NODE_VERSION#v}"
+NODE_DIR="$HOME/.nvm/versions/node/v$NODE_VERSION"
+exec "$NODE_DIR/bin/node" "$NODE_DIR/lib/node_modules/@deepseek-ai/dsh/lib/bin.js" "$@"

@@ -54,5 +54,5 @@
   },
   "nestedWorkerMaxDepth": 3,
   "orchestrationWorkerAutoReleaseEnabled": true,
-  "orchestrationCoordinatorApprovalsEnabled": true
+  "orchestrationCoordinatorApprovalsEnabled": false
 }
