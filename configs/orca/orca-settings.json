@@ -1,0 +1,58 @@
+{
+  "agentCmdOverrides": {
+    "claude": "${HOME}/.npm-global/bin/codemie-claude"
+  },
+  "agentPermissionDefault": "full-access",
+  "agentPermissionOverrides": {
+    "codebuddy": "own",
+    "opencode": "own",
+    "opencode2": "own",
+    "mimo-code": "own",
+    "omp": "own",
+    "qoder": "own",
+    "qoder-cn": "own",
+    "kilo": "own",
+    "kimi": "own",
+    "dsh": "own"
+  },
+  "agentDefaultArgs": {
+    "claude": "",
+    "claude-agent-teams": "",
+    "openclaude": "",
+    "codex": "",
+    "gemini": "",
+    "antigravity": "",
+    "aider": "",
+    "amp": "",
+    "kiro": "",
+    "crush": "",
+    "autohand": "",
+    "cline": "",
+    "command-code": "",
+    "continue": "",
+    "cursor": "",
+    "kimi": "--yolo",
+    "muse": "",
+    "zcode": "",
+    "mistral-vibe": "",
+    "qwen-code": "",
+    "rovo": "",
+    "hermes": "",
+    "copilot": "",
+    "grok": "",
+    "devin": "",
+    "ante": "",
+    "trae": "",
+    "droid": "",
+    "codebuddy": "",
+    "qoder": "",
+    "qoder-cn": ""
+  },
+  "agentDefaultEnv": {
+    "goose": {},
+    "dsh": {}
+  },
+  "nestedWorkerMaxDepth": 3,
+  "orchestrationWorkerAutoReleaseEnabled": true,
+  "orchestrationCoordinatorApprovalsEnabled": true
+}

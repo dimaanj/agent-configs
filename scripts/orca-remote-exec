@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""Execute a shell command on the remote-linux Orca environment and return its output.
+
+Uses a persistent Orca terminal titled `opencode-remote-exec` so the local
+OpenCode session can keep its local models/auth/agents while commands run on
+the remote WSL machine.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import fcntl
+import json
+import os
+import shlex
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+DEFAULT_ENV = os.environ.get("ORCA_REMOTE_ENV", "remote-linux")
+DEFAULT_WORKTREE = os.environ.get("ORCA_REMOTE_WORKTREE", "")
+TERMINAL_TITLE = "opencode-remote-exec"
+
+
+def orca_bin() -> str:
+    return os.environ.get("ORCA_CLI_COMMAND") or "orca"
+
+
+def run_orca(args: list[str], timeout: float = 60) -> dict:
+    cmd = [orca_bin(), *args]
+    try:
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=timeout, check=False
+        )
+    except FileNotFoundError as exc:
+        raise RuntimeError(f"Orca CLI not found: {cmd[0]}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"Orca CLI timed out: {' '.join(args[:2])}") from exc
+
+    raw = proc.stdout.strip() or proc.stderr.strip()
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(
+            f"Orca CLI returned non-JSON output for {' '.join(args[:2])}: {raw[:500]}"
+        ) from exc
+    if not payload.get("ok", False):
+        error = payload.get("error") or {}
+        raise RuntimeError(
+            f"Orca CLI error for {' '.join(args[:2])}: "
+            f"{error.get('code', 'unknown')}: {error.get('message', '')}"
+        )
+    return payload.get("result") or {}
+
+
+def cache_dir() -> Path:
+    base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+    path = base / "orca-remote-exec"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def load_handle() -> str | None:
+    state_file = cache_dir() / "state.json"
+    try:
+        return json.loads(state_file.read_text(encoding="utf-8")).get("handle")
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def save_handle(handle: str) -> None:
+    state_file = cache_dir() / "state.json"
+    state_file.write_text(
+        json.dumps({"handle": handle, "updated_at": int(time.time())}),
+        encoding="utf-8",
+    )
+
+
+def terminal_is_live(handle: str, environment: str) -> bool:
+    try:
+        result = run_orca(
+            [
+                "terminal",
+                "read",
+                "--environment",
+                environment,
+                "--terminal",
+                handle,
+                "--json",
+            ],
+            timeout=15,
+        )
+    except RuntimeError:
+        return False
+    terminal = result.get("terminal") or {}
+    return terminal.get("status") in {"running", "exited", None}
+
+
+def find_terminal(environment: str) -> str | None:
+    try:
+        result = run_orca(["terminal", "list", "--environment", environment, "--json"])
+    except RuntimeError:
+        return None
+    for terminal in result.get("terminals") or []:
+        if (
+            terminal.get("title") == TERMINAL_TITLE
+            and terminal.get("connected")
+            and not terminal.get("orphaned")
+        ):
+            return terminal.get("handle")
+    return None
+
+
+def ensure_terminal(environment: str, worktree: str) -> str:
+    handle = load_handle()
+    if handle and terminal_is_live(handle, environment):
+        return handle
+    handle = find_terminal(environment)
+    if not handle:
+        result = run_orca(
+            [
+                "terminal",
+                "create",
+                "--environment",
+                environment,
+                "--worktree",
+                worktree,
+                "--title",
+                TERMINAL_TITLE,
+                "--keep-open",
+                "--json",
+            ]
+        )
+        handle = (result.get("terminal") or {}).get("handle")
+        if not handle:
+            raise RuntimeError("Orca did not return a terminal handle")
+        time.sleep(0.8)
+    save_handle(handle)
+    return handle
+
+
+def current_cursor(handle: str, environment: str) -> int:
+    result = run_orca(
+        [
+            "terminal",
+            "read",
+            "--environment",
+            environment,
+            "--terminal",
+            handle,
+            "--json",
+        ]
+    )
+    terminal = result.get("terminal") or {}
+    cursor = terminal.get("nextCursor")
+    if cursor is None:
+        cursor = terminal.get("latestCursor")
+    return int(cursor or 0)
+
+
+def build_remote_line(command: str, cwd: str | None, token: str) -> tuple[str, str, str, str]:
+    begin = f"__ORCA_REMOTE_EXEC_BEGIN_{token}__"
+    rc_prefix = f"__ORCA_REMOTE_EXEC_RC_{token}__="
+    end = f"__ORCA_REMOTE_EXEC_END_{token}__"
+    script = command
+    if cwd:
+        script = f"cd {shlex.quote(cwd)} || exit 1\n{command}"
+    encoded = base64.b64encode(script.encode("utf-8")).decode("ascii")
+    line = (
+        f"printf '\\n{begin}\\n'; "
+        f"PATH=\"$HOME/.opencode/bin:$HOME/.local/bin:$PATH\" "
+        f"bash -lc \"$(printf %s '{encoded}' | base64 -d)\"; "
+        f"rc=$?; printf '\\n{rc_prefix}%s\\n{end}\\n' \"$rc\""
+    )
+    return line, begin, rc_prefix, end
+
+
+def execute_once(
+    command: str,
+    environment: str,
+    worktree: str,
+    cwd: str | None,
+    timeout: float,
+) -> tuple[int, str]:
+    handle = ensure_terminal(environment, worktree)
+    cursor = current_cursor(handle, environment)
+    token = uuid.uuid4().hex[:12]
+    line, begin, rc_prefix, end = build_remote_line(command, cwd, token)
+
+    send_result = run_orca(
+        [
+            "terminal",
+            "send",
+            "--environment",
+            environment,
+            "--terminal",
+            handle,
+            "--text",
+            line,
+            "--enter",
+            "--json",
+        ]
+    )
+    send = send_result.get("send") or {}
+    if not send.get("accepted"):
+        raise RuntimeError("Orca did not accept the remote terminal input")
+
+    collected: list[str] = []
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        result = run_orca(
+            [
+                "terminal",
+                "read",
+                "--environment",
+                environment,
+                "--terminal",
+                handle,
+                "--cursor",
+                str(cursor),
+                "--limit",
+                "10000",
+                "--json",
+            ]
+        )
+        terminal = result.get("terminal") or {}
+        lines = terminal.get("tail") or []
+        collected.extend(lines)
+        next_cursor = terminal.get("nextCursor")
+        if next_cursor is not None:
+            cursor = int(next_cursor)
+        if any(line.strip() == end for line in collected):
+            break
+        time.sleep(0.25)
+    else:
+        raise TimeoutError(f"remote command timed out after {timeout:g}s")
+
+    begin_index = None
+    end_index = None
+    rc_value = None
+    for index, raw_line in enumerate(collected):
+        stripped = raw_line.strip()
+        if stripped == begin:
+            begin_index = index
+            continue
+        if begin_index is not None and stripped.startswith(rc_prefix):
+            try:
+                rc_value = int(stripped[len(rc_prefix) :])
+            except ValueError:
+                rc_value = 1
+            continue
+        if begin_index is not None and stripped == end and end_index is None:
+            end_index = index
+    if begin_index is None or end_index is None or rc_value is None:
+        raise RuntimeError("Could not find remote command markers in terminal output")
+
+    output_lines = collected[begin_index + 1 : end_index]
+    while output_lines and output_lines[-1].strip().startswith(rc_prefix):
+        output_lines.pop()
+    return rc_value, "\n".join(output_lines)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Run a shell command on the Orca remote-linux environment"
+    )
+    parser.add_argument("--timeout", type=float, default=120.0, help="Timeout in seconds")
+    parser.add_argument("--cwd", default=None, help="Remote working directory")
+    parser.add_argument("--environment", default=DEFAULT_ENV)
+    parser.add_argument("--worktree", default=DEFAULT_WORKTREE)
+    parser.add_argument("--reset-terminal", action="store_true")
+    parser.add_argument("command", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+
+    command = " ".join(args.command).strip()
+    if not command:
+        parser.error("command is required; quote a full shell command as one argument")
+    if not args.worktree:
+        parser.error(
+            "worktree is required; set ORCA_REMOTE_WORKTREE or pass --worktree "
+            "(for example --worktree path:/path/to/project)"
+        )
+
+    lock_file = cache_dir() / "lock"
+    with lock_file.open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if args.reset_terminal:
+            state_file = cache_dir() / "state.json"
+            try:
+                state_file.unlink()
+            except FileNotFoundError:
+                pass
+        try:
+            try:
+                rc, output = execute_once(
+                    command, args.environment, args.worktree, args.cwd, args.timeout
+                )
+            except RuntimeError as first_error:
+                # Recover once when the persistent terminal was closed or replaced.
+                state_file = cache_dir() / "state.json"
+                try:
+                    state_file.unlink()
+                except FileNotFoundError:
+                    pass
+                if "timed out" in str(first_error).lower() or "markers" in str(first_error):
+                    raise
+                rc, output = execute_once(
+                    command, args.environment, args.worktree, args.cwd, args.timeout
+                )
+        except (RuntimeError, TimeoutError) as exc:
+            print(f"orca-remote-exec: {exc}", file=sys.stderr)
+            return 124 if isinstance(exc, TimeoutError) else 1
+
+    if output:
+        sys.stdout.write(output)
+        if not output.endswith("\n"):
+            sys.stdout.write("\n")
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

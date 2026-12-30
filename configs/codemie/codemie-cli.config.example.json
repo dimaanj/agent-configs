@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "activeProfile": "default",
+  "profiles": {
+    "default": {
+      "provider": "ai-run-sso",
+      "apiKey": "sso-provided",
+      "baseUrl": "https://YOUR-CODEMIE-HOST/code-assistant-api",
+      "model": "claude-router-premium",
+      "haikuModel": "claude-haiku-5-5",
+      "sonnetModel": "claude-router-premium",
+      "opusModel": "claude-opus-5-5",
+      "name": "default"
+    }
+  },
+  "userEmail": "YOUR_EMAIL",
+  "workspace": {
+    "codeMieUrl": "https://YOUR-CODEMIE-HOST",
+    "codeMieProject": "YOUR_EMAIL"
+  }
+}

@@ -1,0 +1,59 @@
+#!/bin/bash
+# claude-codemie-proxy
+# Routes VSCode's Claude Code extension through codemie-claude (SSO auth).
+
+CODEMIE_CLAUDE="${HOME}/.npm-global/bin/codemie-claude"
+LOG_FILE="$HOME/.local/share/claude-codemie-proxy.log"
+SESSIONS_DIR="$HOME/.claude/sessions"
+
+mkdir -p "$(dirname "$LOG_FILE")"
+echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] TTY=$( [ -t 1 ] && echo yes || echo no ) ARGS: $*" >> "$LOG_FILE"
+
+# Strip leading executable paths injected by the claudeProcessWrapper mechanism
+while [[ $# -gt 0 && -f "$1" && -x "$1" ]]; do
+    shift
+done
+
+echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] STRIPPED_ARGS: $*" >> "$LOG_FILE"
+
+# If --resume <session-id> is passed, verify the session process is still alive.
+# If the auth cache dropped and codemie ended the session, drop --resume so the
+# extension starts a fresh session instead of crashing with "No conversation found".
+session_is_alive() {
+    local session_id="$1"
+    local session_file
+    session_file=$(grep -rl "\"$session_id\"" "$SESSIONS_DIR"/*.json 2>/dev/null | head -1)
+    [[ -z "$session_file" ]] && return 1
+    local pid
+    pid=$(python3 -c "import json; d=json.load(open('$session_file')); print(d.get('pid',''))" 2>/dev/null)
+    [[ -z "$pid" ]] && return 1
+    kill -0 "$pid" 2>/dev/null
+}
+
+NEW_ARGS=()
+SKIP_NEXT=false
+for arg in "$@"; do
+    if $SKIP_NEXT; then
+        SKIP_NEXT=false
+        SESSION_ID="$arg"
+        if session_is_alive "$SESSION_ID"; then
+            NEW_ARGS+=("--resume" "$SESSION_ID")
+        else
+            echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] WARN: session $SESSION_ID dead, dropping --resume" >> "$LOG_FILE"
+        fi
+        continue
+    fi
+    if [[ "$arg" == "--resume" ]]; then
+        SKIP_NEXT=true
+        continue
+    fi
+    NEW_ARGS+=("$arg")
+done
+
+# In IDE mode (no TTY) suppress codemie startup noise so the extension gets clean JSON.
+# In terminal mode keep full interactive output.
+if [ ! -t 1 ]; then
+    exec "$CODEMIE_CLAUDE" --silent "${NEW_ARGS[@]}"
+else
+    exec "$CODEMIE_CLAUDE" "${NEW_ARGS[@]}"
+fi

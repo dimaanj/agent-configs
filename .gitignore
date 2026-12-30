@@ -1,0 +1,11 @@
+node_modules/
+.DS_Store
+__pycache__/
+*.pyc
+*.backup.*.db
+.env
+.env.*
+!.env.example
+credentials/
+*.credentials.yaml
+.claude.json
