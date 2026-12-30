@@ -20,6 +20,23 @@ if [ -e "${HOME}/.local/bin/claude" ] && [ ! -L "${HOME}/.local/bin/claude" ]; t
 fi
 ln -sfn "${PREFIX}/bin/claude" "${HOME}/.local/bin/claude"
 
+# Orca's non-interactive shell can put Homebrew's old Claude ahead of
+# ~/.local/bin. Repoint a Homebrew cask claude symlink to the supported
+# npm-installed Claude so codemie-claude (and Orca's model probe) use it.
+for candidate in /opt/homebrew/bin/claude /usr/local/bin/claude; do
+  if [ -L "${candidate}" ]; then
+    case "$(readlink "${candidate}")" in
+      *Caskroom/claude-code/*|*Cellar/claude-code/*)
+        if ln -sfn "${PREFIX}/bin/claude" "${candidate}" 2>/dev/null; then
+          echo "Repointed ${candidate} -> ${PREFIX}/bin/claude"
+        else
+          echo "Warning: could not repoint ${candidate}; make sure 'claude' resolves to ${PREFIX}/bin/claude" >&2
+        fi
+        ;;
+    esac
+  fi
+done
+
 CONFIG_DIR="${HOME}/.codemie"
 CONFIG="${CONFIG_DIR}/codemie-cli.config.json"
 mkdir -p "${CONFIG_DIR}"
@@ -55,4 +72,5 @@ echo "  ${HOME}/.local/bin/claude -> ${PREFIX}/bin/claude"
 echo "  ${CONFIG}"
 echo
 echo "Make sure ${PREFIX}/bin and ~/.local/bin are on PATH."
+echo "Check that 'claude --version' is ${CLAUDE_CODE_VERSION} (not old Homebrew 2.1.x)."
 echo "Next: authenticate with 'codemie profile login' (or 'codemie profile refresh'), then run 'codemie doctor'."

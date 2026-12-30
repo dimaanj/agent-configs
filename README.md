@@ -75,6 +75,7 @@ The script:
 
 - installs `@codemieai/code@0.17.10` and `@anthropic-ai/claude-code@2.1.281` into `~/.npm-global`;
 - links `~/.local/bin/claude` to the npm-installed Claude Code;
+- repoints a Homebrew cask `claude` symlink (`/opt/homebrew/bin/claude` or `/usr/local/bin/claude`) to the npm-installed Claude, so Orca's model probe uses the supported version and sees all CodeMie models;
 - creates `~/.codemie/codemie-cli.config.json` from the example template if it does not exist;
 - never touches `~/.codemie/credentials/*`.
 
@@ -173,4 +174,5 @@ scripts/
 - **Claude starts through CodeMie but returns `422 ExceededBudget`** — the CodeMie CLI budget is exhausted; raise/reset the budget in CodeMie or switch profile/model.
 - **`codemie doctor` warns "profile has no project of its own"** — harmless fallback to `workspace.codeMieProject`; run `codemie setup` to store the project on the profile.
 - **Claude in Orca still uses the direct binary** — quit and reopen Orca after applying settings; confirm `agentCmdOverrides.claude` in **Settings -> Agents -> Claude -> Command**.
+- **Orca shows only `claude-router-premium[1m]` (plus Sonnet/Opus/Haiku) instead of the full CodeMie model list** — Orca's Claude model probe runs through `codemie-claude`, and `codemie-claude` resolves `claude` from `PATH`. A stale Homebrew Claude (for example `/opt/homebrew/bin/claude` -> 2.1.108) makes CodeMie fall back to its old 4-entry model list. Make sure `claude --version` is 2.1.281+ and that `/opt/homebrew/bin/claude` points to `${HOME}/.npm-global/bin/claude` (the install script repoints a Homebrew cask symlink automatically). Then click the refresh button in Orca's model picker, or restart Orca.
 - **DSH is not detected in Orca** — verify `~/.local/bin/dsh --version` and that nvm's Node `24.22.3` bin is on `PATH`.
